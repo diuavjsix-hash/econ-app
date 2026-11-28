@@ -207,6 +207,16 @@ export function reachFromPoint(curve, key, side, point) {
   return sign * ((point.x - knot.point.x) * direction.x + (point.y - knot.point.y) * direction.y) / (side === 'leftReach' ? before : after);
 }
 
+/**
+ * The Shift lock of a tangent or reach handle: horizontal or vertical, whichever `offset` is nearer.
+ * With `keep` (the current tangent) the sign follows it, so a reach handle never flips the curve.
+ */
+export function axisTangent(offset, keep = null) {
+  const horizontal = Math.abs(offset.x) >= Math.abs(offset.y), source = keep ?? offset;
+  const sign = (horizontal ? source.x : source.y) < 0 ? -1 : 1;
+  return horizontal ? { x: sign, y: 0 } : { x: 0, y: sign };
+}
+
 /** A patch that changes one inner point (anchor or through:<id>): point, tangent, leftReach, rightReach. */
 export function sketchKnotPatch(curve, key, changes) {
   if (key === 'anchor') {

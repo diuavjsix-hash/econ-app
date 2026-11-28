@@ -64,6 +64,31 @@ test('a moved through point makes the curve pass there; its own handles reshape 
   near(nudged.patch.through[0].point, { x: 6, y: 0.6 }, 1e-9);
 });
 
+test('Shift levels the tangent guide: tangent and reach handles turn the tangent horizontal or vertical', () => {
+  const store = createStore(); cup(store); store.insertSketchPoint({ x: 6.2, y: 4.5 });
+  const handler = interactionFor(sketch(store)), viewport = createViewport(720, 540, 'first');
+  const ctx = () => ({ state: store.getState(), viewport, snappedMove: point => point });
+  store.updateSelected({ tangent: { x: 0.8, y: -0.6 } });
+  const anchor = sketch(store).anchor;
+  store.updateSelected(handler.drag(sketch(store), 'sketch-tangent', null, { x: anchor.x + 1, y: anchor.y + 0.4 }, { shiftKey: true }, ctx()).patch);
+  near(sketch(store).tangent, { x: 1, y: 0 }, 1e-12);
+  store.updateSelected(handler.drag(sketch(store), 'sketch-tangent', null, { x: anchor.x - 0.2, y: anchor.y - 1 }, { shiftKey: true }, ctx()).patch);
+  near(sketch(store).tangent, { x: 0, y: -1 }, 1e-12);
+  // A reach handle with Shift levels the tangent too, keeping its sign, and sets the reach along it.
+  const p1 = sketch(store).through[0]; store.updateSelected(handler.drag(sketch(store), 'sketch-tangent:p1', null, { x: p1.point.x + 1, y: p1.point.y + 1.2 }, {}, ctx()).patch);
+  const tilted = sketch(store).through[0], right = sketchHandlePoints(sketch(store), 'through:p1').rightReach;
+  store.updateSelected(handler.drag(sketch(store), 'sketch-rightReach:p1', null, { x: right.x - 0.1, y: right.y + 0.05 }, { shiftKey: true }, ctx()).patch);
+  const leveled = sketch(store).through[0];
+  near(leveled.tangent, { x: 0, y: 1 }, 1e-12);
+  assert.ok(leveled.rightReach > 0 && leveled.leftReach === tilted.leftReach);
+  near(sketchHandlePoints(sketch(store), 'through:p1').rightReach, { x: leveled.point.x, y: right.y + 0.05 }, 1e-9);
+  // Without Shift the tangent follows the pointer; Shift on a key press stays the larger step.
+  store.updateSelected(handler.drag(sketch(store), 'sketch-tangent', null, { x: anchor.x + 1, y: anchor.y + 0.4 }, {}, ctx()).patch);
+  assert.ok(Math.abs(sketch(store).tangent.y) > 0.1);
+  const pressed = handler.keyboard(sketch(store), 'sketch-tangent', { key: 'ArrowUp', shiftKey: true }, ctx());
+  assert.ok(Math.abs(pressed.patch.tangent.y) > 0.1 && Math.abs(pressed.patch.tangent.x) > 0.1);
+});
+
 test('translation, sets and duplicates carry the through points with the curve', () => {
   const store = createStore(); cup(store); store.insertSketchPoint({ x: 2, y: 4 });
   const before = sketch(store);

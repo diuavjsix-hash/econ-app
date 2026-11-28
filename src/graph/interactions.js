@@ -3,7 +3,7 @@ import { angleFromSlope, slopeFromAngle, directionOf } from './math.js';
 import { displayedLineSegments, lineEditingGeometry } from './display.js';
 import { bendFromPoint } from './curve.js';
 import { translateRuler } from './ruler.js';
-import { distance, sketchHandlePoints, translatedSketch, sketchKnotPatch, reachFromPoint, sketchRolePoint } from './sketch.js';
+import { distance, sketchHandlePoints, translatedSketch, sketchKnotPatch, reachFromPoint, sketchRolePoint, sketchKnots, axisTangent } from './sketch.js';
 import { curveFamilyOf } from '../models/curve-families.js';
 import { snapMovingCurve } from './point-magnets.js';
 import { snapMovingLine } from './intercepts.js';
@@ -220,10 +220,17 @@ export class SketchInteraction extends MovableInteraction {
     }
     const center = sketchRolePoint(curve, knot);
     if (!center) return null;
-    if (key === 'tangent') return distance(point, center) > 1e-6 ? { patch: sketchKnotPatch(curve, knot, { tangent: { x: point.x - center.x, y: point.y - center.y } }) } : null;
+    const offset = { x: point.x - center.x, y: point.y - center.y };
+    // Shift levels the guide: the tangent turns horizontal or vertical, whichever the pointer is nearer.
+    // A bound anchor keeps its line's tangent; Shift on a key press is only the larger step.
+    const level = event.shiftKey && !event.keyboard && !(knot === 'anchor' && curve.binding);
+    if (key === 'tangent') return distance(point, center) > 1e-6 ? { patch: sketchKnotPatch(curve, knot, { tangent: level ? axisTangent(offset) : offset }) } : null;
     if (key === 'leftReach' || key === 'rightReach') {
-      const reach = reachFromPoint(curve, knot, key, point);
-      return Number.isFinite(reach) ? { patch: sketchKnotPatch(curve, knot, { [key]: reach }) } : null;
+      const current = sketchKnots(curve).find(item => item.key === knot)?.tangent;
+      const tangent = level && distance(point, center) > 1e-6 ? axisTangent(offset, current) : null;
+      const shaped = tangent ? { ...curve, ...sketchKnotPatch(curve, knot, { tangent }) } : curve;
+      const reach = reachFromPoint(shaped, knot, key, point);
+      return Number.isFinite(reach) ? { patch: sketchKnotPatch(curve, knot, { ...(tangent ? { tangent } : {}), [key]: reach }) } : null;
     }
     return null;
   }
@@ -232,7 +239,7 @@ export class SketchInteraction extends MovableInteraction {
     const origin = key === 'point' ? handles.through[id] : handles[key] ?? curve.anchor;
     if (!origin) return null;
     return this.drag(curve, action, origin, shifted(origin, deltaFor(event, event.shiftKey ? 1 : 0.1, ctx.viewport)),
-      { key: event.key, shiftKey: event.shiftKey, altKey: true }, ctx);
+      { key: event.key, shiftKey: event.shiftKey, altKey: true, keyboard: true }, ctx);
   }
 }
 export class SelectionInteraction extends ShapeInteraction {
