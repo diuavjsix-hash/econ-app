@@ -63,16 +63,47 @@ export function panelAt(point, state) {
   return panels.find(panel => panel.row === row && panel.column === column);
 }
 
-/** View zoom limits; within 3% of 1 it returns to exactly 1 so the default view is reachable. */
-export const ZOOM_MIN = 0.2, ZOOM_MAX = 10;
+/**
+ * A graph's view: `zoom` scales the unit and `pan` is the math point shown where the origin sits
+ * by default, so it survives resizing and axis flips. The default view is zoom 1, pan (0,0).
+ */
+export const ZOOM_MIN = 0.2, ZOOM_MAX = 10, PAN_MAX = 1000;
 export function clampZoom(zoom) {
-  if (!Number.isFinite(zoom)) return 1;
-  const clamped = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom));
-  return Math.abs(Math.log(clamped)) < 0.03 ? 1 : clamped;
+  return Number.isFinite(zoom) ? Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom)) : 1;
 }
-/** Mouse wheel → next zoom: one notch (100px) scales by about 1.16; the box format keeps its fit. */
-export function wheelZoom(zoom, deltaY) { return clampZoom((zoom ?? 1) * Math.exp(-deltaY * 0.0015)); }
+/**
+ * Mouse wheel → next zoom: one notch (100px) scales by about 1.16. Coming back within 3% of 1 lands
+ * on exactly 1; leaving 1 never sticks, so the small steps of a touchpad work too.
+ */
+export function wheelZoom(zoom, deltaY) {
+  const from = zoom ?? 1, next = clampZoom(from * Math.exp(-deltaY * 0.0015));
+  const a = Math.log(from), b = Math.log(next);
+  return Math.abs(b) < 0.03 && (a * b < 0 || Math.abs(b) < Math.abs(a)) ? 1 : next;
+}
 export const zoomable = mode => mode !== 'edgeworth' && !panelSheet(mode);
+/** Formats without negative values keep their axes as the left and lower ends of the view. */
+export function clampPan(pan, mode) {
+  if (!zoomable(mode)) return { x: 0, y: 0 };
+  const { quadrants } = QUADRANT_MODES[mode] ?? QUADRANT_MODES.first;
+  const clamp = (value, open) => Math.abs(value) < 1e-9 || !Number.isFinite(value) ? 0 : Math.max(open ? -PAN_MAX : 0, Math.min(PAN_MAX, value));
+  return { x: clamp(pan?.x, quadrants.includes(2)), y: clamp(pan?.y, quadrants.includes(4)) };
+}
+export const isDefaultView = ({ zoom = 1, pan } = {}) => zoom === 1 && !pan?.x && !pan?.y;
+/** Pointing this close to an axis means the axis itself, so zooming there does not push it out of view. */
+const AXIS_HOLD_PX = 12;
+/** The view after zooming to `zoom` with the math point under the pointer kept in place. */
+export function zoomAt(state, point, zoom, unit) {
+  const from = state.zoom ?? 1, next = clampZoom(zoom), pan = clampPan(state.pan, state.quadrantMode);
+  const along = key => {
+    const fixed = Math.abs(point[key]) * unit <= AXIS_HOLD_PX ? 0 : point[key];
+    return fixed - (fixed - pan[key]) * from / next;
+  };
+  return { zoom: next, pan: clampPan({ x: along('x'), y: along('y') }, state.quadrantMode) };
+}
+/** The pan after dragging the sheet by (dx, dy) screen pixels from `pan`. */
+export function panBy(pan, dx, dy, { unit, xDirection, yDirection }) {
+  return { x: (pan?.x ?? 0) - dx / (unit * xDirection), y: (pan?.y ?? 0) + dy / (unit * yDirection) };
+}
 
 /** Grid spacing in math units: 1 near the default, coarser zoomed out, finer zoomed in. */
 export function gridStep(unit) {
@@ -81,7 +112,7 @@ export function gridStep(unit) {
   return 1;
 }
 
-export function createViewport(width, height, mode, { flipX = false, flipY = false, boxSize = { width: 10, height: 8 }, zoom = 1, lowerHeight, leftWidth } = {}) {
+export function createViewport(width, height, mode, { flipX = false, flipY = false, boxSize = { width: 10, height: 8 }, zoom = 1, pan, lowerHeight, leftWidth } = {}) {
   if (panelSheet(mode)) {
     // Each lower row is lowerHeight tall and the left column leftWidth wide; the top row and the
     // right column get the rest of the view. No zoom.
@@ -102,18 +133,19 @@ export function createViewport(width, height, mode, { flipX = false, flipY = fal
     return {width,height,unit,plot,cx:flipX?plot.right:plot.left,cy:flipY?plot.top:plot.bottom,
       xDirection:flipX?-1:1,yDirection:flipY?-1:1,bounds:{xMin:0,xMax:boxSize.width,yMin:0,yMax:boxSize.height}};
   }
-  // Zoom scales about the fixed origin, so the axes and the visible quadrants stay put.
+  // The origin sits at its format's place (baseCx, baseCy) until the view is panned.
   const unit = Math.max(8, Math.min(56, width / 16, height / 11)) * clampZoom(zoom);
   const padding = 36;
   const plot = { left: padding, right: width - padding, top: padding, bottom: height - padding };
   const baseCx = mode === 'first' ? plot.left : width / 2;
   const baseCy = mode === 'all' ? height / 2 : plot.bottom;
-  const cx = flipX ? width - baseCx : baseCx;
-  const cy = flipY ? height - baseCy : baseCy;
-  const xDirection = flipX ? -1 : 1, yDirection = flipY ? -1 : 1;
+  const xDirection = flipX ? -1 : 1, yDirection = flipY ? -1 : 1, shift = clampPan(pan, mode);
+  const cx = (flipX ? width - baseCx : baseCx) - shift.x * unit * xDirection;
+  const cy = (flipY ? height - baseCy : baseCy) + shift.y * unit * yDirection;
   return {
     width, height, unit, cx, cy, plot, xDirection, yDirection,
-    bounds: { xMin: (plot.left - baseCx) / unit, xMax: (plot.right - baseCx) / unit, yMin: (baseCy - plot.bottom) / unit, yMax: (baseCy - plot.top) / unit },
+    bounds: { xMin: (plot.left - baseCx) / unit + shift.x, xMax: (plot.right - baseCx) / unit + shift.x,
+      yMin: (baseCy - plot.bottom) / unit + shift.y, yMax: (baseCy - plot.top) / unit + shift.y },
   };
 }
 

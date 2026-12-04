@@ -45,6 +45,9 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .diagram-title:hover { background: var(--bg-hover); color: var(--text); }
+.view-reset { position: absolute; top: var(--space-1); right: var(--space-2); z-index: 1; font-variant-numeric: tabular-nums; }
+/* A downward y axis puts the x axis name in the upper corner. */
+.view-reset.is-below { top: auto; bottom: var(--space-1); }
 .graph-container { position: relative; flex: 1; min-width: 0; min-height: 0; isolation: isolate; }
 
 /* Inspector ------------------------------------------------------------------ */
@@ -156,7 +159,8 @@
 .move-handle { fill: var(--line-color); stroke: var(--canvas-handle); stroke-width: 2; cursor: move; }
 .end-handle { cursor: grab; }
 .bend-handle { cursor: ns-resize; }
-.is-dragging, .is-dragging * { cursor: grabbing !important; }
+.can-pan, .can-pan * { cursor: grab !important; }
+.is-dragging, .is-dragging *, .is-panning, .is-panning * { cursor: grabbing !important; }
 
 .plotted-point { fill: var(--point-color); stroke: var(--canvas-halo); stroke-width: 1.5; pointer-events: none; }
 .point-selection { fill: none; stroke: var(--point-color); stroke-width: 1; opacity: .3; pointer-events: none; }

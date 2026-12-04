@@ -1,5 +1,7 @@
 import { mountGraph } from './graph/canvas.js';
-import { QUADRANT_MODES } from './graph/viewport.js';
+import { QUADRANT_MODES, isDefaultView } from './graph/viewport.js';
+import { button as buttonMarkup } from './ui/controls.js';
+import { icon } from './ui/icons.js';
 import { selectedIdsOf } from './objects.js';
 import { toolModeFlags, toolModeOf } from './tool-modes.js';
 
@@ -34,6 +36,10 @@ export function mountWorkspace(root, store) {
         button.type = 'button'; button.className = 'diagram-title';
         const graph = document.createElement('div'); graph.className = 'graph-container';
         element.append(button, graph); grid.append(element);
+        // Shown only while the view differs from the default one.
+        element.insertAdjacentHTML('beforeend', buttonMarkup({ label: '100%', icon: icon('reset'), size: 'sm', className: 'view-reset', title: '처음 보기로', hidden: true }));
+        const reset = element.querySelector('.view-reset');
+        reset.addEventListener('click', () => store.setDiagramView(diagram.id, { zoom: 1, pan: { x: 0, y: 0 } }));
         const activate = () => store.selectDiagram(diagram.id);
         element.addEventListener('pointerdown', activate, true);
         element.addEventListener('keydown', activate, true);
@@ -41,14 +47,19 @@ export function mountWorkspace(root, store) {
         const scoped = {
           getState: () => diagramState(store.getState(), diagram.id),
           subscribe: listener => store.subscribe(snapshot => listener(diagramState(snapshot, diagram.id))),
-          setZoom: zoom => store.setDiagramZoom(diagram.id, zoom),
+          setView: view => store.setDiagramView(diagram.id, view),
           ...Object.fromEntries(['beginHistory', 'endHistory', 'addLine', 'addPoint', 'addSketch', 'addDashedLine', 'addFill', 'selectObject', 'selectObjects', 'updateSelected', 'recordSnaps', 'insertSketchPoint', 'removeSketchPoint', 'focusSketchPoint'].map(method => [method, (...args) => store[method](...args)])),
         };
-        card = { element, button, dispose: mountGraph(graph, scoped) };
+        card = { element, button, reset, dispose: mountGraph(graph, scoped) };
         cards.set(diagram.id, card);
       }
       const active = diagram.id === state.activeDiagramId;
       card.element.classList.toggle('is-active', active);
+      const percent = `${Math.round(diagram.zoom * 100)}%`;
+      card.reset.hidden = isDefaultView(diagram);
+      card.reset.querySelector('span').textContent = percent;
+      card.reset.setAttribute('aria-label', `배율 ${percent}, 처음 보기로`);
+      card.reset.classList.toggle('is-below', diagram.flipY);
       card.element.setAttribute('aria-label', diagram.name || `그래프 ${index + 1}`);
       card.button.textContent = diagram.name || `그래프 ${index + 1}`;
       card.button.setAttribute('aria-pressed', String(active));

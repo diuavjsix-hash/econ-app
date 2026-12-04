@@ -13,14 +13,16 @@ export function mountCurveTool(root, store) {
   for (const button of root.querySelectorAll('[data-add-indifference]')) button.addEventListener('click',()=>{
     const graph=root.querySelector('.diagram-card.is-active .graph-container'),state=store.getState();
     const {bounds}=createViewport(graph.clientWidth,graph.clientHeight,state.quadrantMode,state);
-    const x=Math.max(0.2,bounds.xMax*0.4),y=Math.max(0.2,bounds.yMax*0.4),family=button.dataset.addIndifference;
+    // These curves live at x, y ≥ 0: place them in the visible part of that quadrant.
+    const left=Math.max(0,bounds.xMin),bottom=Math.max(0,bounds.yMin),wide=bounds.xMax-left,high=bounds.yMax-bottom;
+    const dx=Math.max(0.2,wide*0.4),dy=Math.max(0.2,high*0.4),x=left+dx,y=bottom+dy,family=button.dataset.addIndifference;
     if (state.indifferenceOpposite&&supportsOpposite({family})) {
       // Mirror the usual placement: the same offset, measured from the opposite origin.
-      const origin=boxOrigin(state)??{x:bounds.xMax*0.8,y:bounds.yMax*0.8};
+      const origin=boxOrigin(state)??{x:left+wide*0.8,y:bottom+high*0.8};
       // A mirrored Leontief's kink rides a ray from (0,0); start it off the diagonal to the opposite origin.
-      const lower=family==='complements'?Math.max(0.2,bounds.yMax*0.6):y;
-      store.addIndifference(family,{anchor:{x:origin.x-x,y:origin.y-lower},opposite:true,oppositeOrigin:origin});
-    } else store.addIndifference(family,{anchor:family==='ppc'?{x:Math.min(x,y),y:Math.min(x,y)}:{x,y}});
+      const lower=family==='complements'?Math.max(0.2,high*0.6):dy;
+      store.addIndifference(family,{anchor:{x:origin.x-dx,y:origin.y-lower},opposite:true,oppositeOrigin:origin});
+    } else store.addIndifference(family,{anchor:family==='ppc'&&!left&&!bottom?{x:Math.min(x,y),y:Math.min(x,y)}:{x,y}});
   });
   const oppositeNew=root.querySelector('#indifference-opposite-new'),opposite=root.querySelector('#indifference-opposite');
   oppositeNew.addEventListener('change',()=>store.update({indifferenceOpposite:oppositeNew.checked}));

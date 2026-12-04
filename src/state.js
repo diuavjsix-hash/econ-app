@@ -6,7 +6,7 @@ import { prepareDuplicate, DUPLICATABLE, placeCopiesNearby } from './duplicate.j
 import { validPoint, rulerMetrics } from './graph/ruler.js';
 import { normalizeSlope, directionOf } from './graph/math.js';
 import { LINE_KINDS, LINE_STYLES, lineFromPoints, lineKindOf } from './graph/line-extent.js';
-import { QUADRANT_MODES, PANEL_NAMES, panelSheet, clampZoom, DEFAULT_LOWER_HEIGHT, MIN_LOWER_HEIGHT, MAX_LOWER_HEIGHT, DEFAULT_LEFT_WIDTH, MIN_LEFT_WIDTH, MAX_LEFT_WIDTH } from './graph/viewport.js';
+import { QUADRANT_MODES, PANEL_NAMES, panelSheet, clampZoom, clampPan, DEFAULT_LOWER_HEIGHT, MIN_LOWER_HEIGHT, MAX_LOWER_HEIGHT, DEFAULT_LEFT_WIDTH, MIN_LEFT_WIDTH, MAX_LEFT_WIDTH } from './graph/viewport.js';
 import { CURVE_PRESETS } from './graph/curve.js';
 import { canReparent, objectsOf, descendantsOf, colorTargets } from './objects.js';
 import { sumError } from './graph/sum.js';
@@ -66,7 +66,12 @@ export function createStore() {
   const emptyDocument = () => ({ ...Object.fromEntries(OBJECT_COLLECTIONS.map(collection => [collection, []])), objectOrder: [], links: [], quadrantMode: 'first', axisNames: { x: 'x', y: 'y' }, boxSize: { width: 10, height: 8 }, boxAxisNames: { x: 'xᴮ', y: 'yᴮ' }, faceAxisName: 'x′', lowerHeight: DEFAULT_LOWER_HEIGHT, leftWidth: DEFAULT_LEFT_WIDTH, panelAxisNames: defaultPanelAxisNames(), axisGapEnabled: false, axisGap: DEFAULT_AXIS_GAP, showGrid: true });
   let diagrams = [{ id: 'diagram-1', name: '그래프 1', flipX: false, flipY: false, ...emptyDocument() }];
   let activeDiagramId = 'diagram-1';
-  const zooms = new Map(); // diagram id → view zoom; kept out of documentState on purpose
+  const views = new Map(); // diagram id → { zoom, pan, mode }; kept out of documentState on purpose
+  // A pan belongs to the format it was made in: another format starts at its own origin.
+  const viewOf = diagram => {
+    const view = views.get(diagram.id);
+    return { zoom: view?.zoom ?? 1, pan: clampPan(view?.mode === diagram.quadrantMode ? view.pan : null, diagram.quadrantMode) };
+  };
   const syncDiagram = () => Object.assign(diagrams.find(d => d.id === activeDiagramId), Object.fromEntries(documentKeys.map(key => [key, state[key]])));
   const loadDiagram = () => {
     const diagram = diagrams.find(d => d.id === activeDiagramId);
@@ -92,8 +97,8 @@ export function createStore() {
     syncDiagram();
     const active = diagrams.find(d => d.id === activeDiagramId);
     return {
-      ...structuredClone(state), diagrams: structuredClone(diagrams).map(d => ({ ...d, zoom: zooms.get(d.id) ?? 1 })),
-      zoom: zooms.get(activeDiagramId) ?? 1,
+      ...structuredClone(state), diagrams: structuredClone(diagrams).map(d => ({ ...d, ...viewOf(d) })),
+      ...viewOf(active),
       fillColor: state.fillAutoColor ? nextFillColor(state.fills) : state.fillColor, fillNextLabel: nextFillLabel(state.fills),
       activeDiagramId, flipX: active.flipX, flipY: active.flipY,
       canUndo: past.length > 0 || Boolean(pendingChange()), canRedo: future.length > 0 && !pendingChange(), historyRevision,
@@ -142,17 +147,20 @@ export function createStore() {
     emit();
     return object.id;
   };
-  /** View zoom of one graph: not part of the document, its history or the JSON. */
-  const setDiagramZoom = (id, zoom) => {
-    const next = clampZoom(zoom);
-    if (!diagrams.some(d => d.id === id) || next === (zooms.get(id) ?? 1)) return;
-    zooms.set(id, next);
+  /** The zoom and pan of one graph's view: not part of the document, its history or the JSON. */
+  const setDiagramView = (id, patch) => {
+    const diagram = diagrams.find(d => d.id === id);
+    if (!diagram) return;
+    const current = viewOf(diagram), mode = diagram.quadrantMode;
+    const next = { zoom: clampZoom(patch.zoom ?? current.zoom), pan: clampPan(patch.pan ?? current.pan, mode) };
+    if (next.zoom === current.zoom && next.pan.x === current.pan.x && next.pan.y === current.pan.y) return;
+    views.set(id, { ...next, mode });
     emit();
   };
   return {
     getState: snapshot,
-    setDiagramZoom,
-    setZoom(zoom) { setDiagramZoom(activeDiagramId, zoom); },
+    setDiagramView,
+    setView(patch) { setDiagramView(activeDiagramId, patch); },
     selectDiagram(id) {
       if (id === activeDiagramId || !diagrams.some(d => d.id === id)) return;
       if (isOperationMode(state)) enterToolMode('hand');

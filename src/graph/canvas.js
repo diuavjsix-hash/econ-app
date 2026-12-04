@@ -3,7 +3,7 @@ import { renderEditingHandles } from './editing-handles.js';
 import { SVG_RENDERER, STROKE_RENDERER } from './svg-renderer.js';
 import { objectModel } from '../models/objects.js';
 import { displayedLineSegments, displayedCurveSegments, lineDisplayRegions } from './display.js';
-import { createViewport, toScreen as projectPoint, toWorld, gridStep, wheelZoom, zoomable, faceToFace, sheetPanels } from './viewport.js';
+import { createViewport, toScreen as projectPoint, toWorld, gridStep, wheelZoom, zoomAt, panBy, zoomable, faceToFace, sheetPanels } from './viewport.js';
 import { pointCoordinatesLabel } from './point.js';
 import { SnapTargetCache, snapPoint } from './snap.js';
 import { LINE_END_ACTIONS } from './line-extent.js';
@@ -36,6 +36,8 @@ export function mountGraph(container, store) {
   let viewport;
   let drag = null;
   let marquee = null;
+  let panning = null; // a view pan in progress: { pointerId, client, pan }
+  let spaceHeld = false, tabbed = false; // tabbed: focus moved by keyboard since the pointer last moved here
   let lastPress = null; // the previous press on a shape, for double-press detection
   let snapTarget = null;
   let tangentSnap = null;
@@ -48,9 +50,14 @@ export function mountGraph(container, store) {
   const activeCreation = () => { const mode = toolModeOf(currentState); return CREATION_TOOLS[mode] ? { tool: CREATION_TOOLS[mode], session: creationSessions[mode] } : null; };
   const fillLabelCache = new Map();
 
+  // The view plus the default one: zooming into an enclosed area must not hide the strokes or axes that close it.
+  function fillBounds() {
+    const { bounds } = viewport, home = createViewport(viewport.width, viewport.height, currentState.quadrantMode, { ...currentState, zoom: 1, pan: null }).bounds;
+    return { xMin: Math.min(bounds.xMin, home.xMin), xMax: Math.max(bounds.xMax, home.xMax), yMin: Math.min(bounds.yMin, home.yMin), yMax: Math.max(bounds.yMax, home.yMax) };
+  }
   function fillRegions() {
-    const signature = geometryKey({ ...currentState, axisGapEnabled: false }, viewport.bounds);
-    if (signature !== fillCache.signature) fillCache = { signature, regions: buildFillRegions(currentState, viewport.bounds) };
+    const bounds = fillBounds(), signature = geometryKey({ ...currentState, axisGapEnabled: false }, bounds);
+    if (signature !== fillCache.signature) fillCache = { signature, regions: buildFillRegions(currentState, bounds) };
     return fillCache.regions;
   }
   function fillPath(fill) {
@@ -106,7 +113,7 @@ export function mountGraph(container, store) {
   function updateSnapFeedback(position) {
     const layer = svg.querySelector('.snap-feedback-layer');
     if (!layer) return;
-    const drawingPointer=usesDrawingPointer(currentState);
+    const drawingPointer=usesDrawingPointer(currentState)&&!spaceHeld&&!panning;
     svg.classList.toggle('is-mouse-adjusting',drawingPointer);
     const rect = svg.getBoundingClientRect();
     const inside = pointer && pointer.clientX >= rect.left && pointer.clientX <= rect.right
@@ -150,7 +157,7 @@ export function mountGraph(container, store) {
     for (const [mode, tool] of Object.entries(CREATION_TOOLS)) if (tool.svgClass) svg.classList.toggle(tool.svgClass, toolModeOf(currentState) === mode);
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     svg.replaceChildren();
-    svg.append(element('title', {}, '빈 공간은 드래그 선택, 도형은 드래그 이동, 흰색 점은 모양 조절입니다.'));
+    svg.append(element('title', {}, '빈 공간은 드래그 선택, 도형은 드래그 이동, 흰색 점은 모양 조절, Space+드래그는 화면 이동입니다.'));
 
     if (currentState.showGrid) {
       const grid = element('g', { class: 'graph-grid', 'aria-hidden': 'true' });
@@ -218,15 +225,22 @@ export function mountGraph(container, store) {
       const axes = element('g', { class: 'graph-axes', 'aria-label': '좌표축' });
       // A face-to-face sheet points its x axis both ways from the shared y axis.
       const faceEnd = faceToFace(currentState.quadrantMode) ? (xDirection === 1 ? plot.left : plot.right) : null;
-      axes.append(
-        element('line', { x1: plot.left, y1: cy, x2: plot.right, y2: cy }),
-        element('line', { x1: cx, y1: plot.bottom, x2: cx, y2: plot.top }),
-        element('path', { d: `M${xEnd - 7 * xDirection} ${cy - 4}l${7 * xDirection} 4 ${-7 * xDirection} 4 M${cx - 4} ${yEnd + 7 * yDirection}l4 ${-7 * yDirection} 4 ${7 * yDirection}${faceEnd === null ? '' : ` M${faceEnd + 7 * xDirection} ${cy - 4}l${-7 * xDirection} 4 ${7 * xDirection} 4`}`, fill: 'none' }),
-      );
+      // A panned or zoomed view may leave an axis outside; each axis shows only where it really is.
+      const xAxis = bounds.yMin <= 0 && bounds.yMax >= 0, yAxis = bounds.xMin <= 0 && bounds.xMax >= 0;
+      const rightward = xAxis && (faceEnd === null || bounds.xMax > 0), facing = xAxis && faceEnd !== null && bounds.xMin < 0;
+      if (xAxis) axes.append(element('line', { x1: plot.left, y1: cy, x2: plot.right, y2: cy }));
+      if (yAxis) axes.append(element('line', { x1: cx, y1: plot.bottom, x2: cx, y2: plot.top }));
+      const arrows = [rightward && `M${xEnd - 7 * xDirection} ${cy - 4}l${7 * xDirection} 4 ${-7 * xDirection} 4`,
+        yAxis && `M${cx - 4} ${yEnd + 7 * yDirection}l4 ${-7 * yDirection} 4 ${7 * yDirection}`,
+        facing && `M${faceEnd + 7 * xDirection} ${cy - 4}l${-7 * xDirection} 4 ${7 * xDirection} 4`].filter(Boolean);
+      if (arrows.length) axes.append(element('path', { d: arrows.join(' '), fill: 'none' }));
       svg.append(axes);
-      axisName(currentState.axisNames.x, { x: xEnd - 10 * xDirection, y: cy + (yDirection === 1 ? 24 : -16), 'text-anchor': xDirection === 1 ? 'end' : 'start', 'aria-label': `수평축 ${currentState.axisNames.x}` }, faceEnd === null ? plot.right - plot.left - 20 : Math.abs(xEnd - cx) - 20);
-      if (faceEnd !== null) axisName(currentState.faceAxisName, { x: faceEnd + 10 * xDirection, y: cy + (yDirection === 1 ? 24 : -16), 'text-anchor': xDirection === 1 ? 'start' : 'end', 'aria-label': `맞은편 수평축 ${currentState.faceAxisName}` }, Math.abs(cx - faceEnd) - 20);
-      axisName(currentState.axisNames.y, { x: cx + 13 * xDirection, y: yEnd + (yDirection === 1 ? 5 : -5), 'text-anchor': xDirection === 1 ? 'start' : 'end', 'aria-label': `수직축 ${currentState.axisNames.y}` }, (xDirection === 1 ? plot.right - cx : cx - plot.left) - 13);
+      const shared = Math.max(plot.left, Math.min(plot.right, cx)), ahead = Math.abs(xEnd - cx);
+      // The y axis name moves to the other side of an axis that nears the far edge.
+      const nameSide = ahead < 60 ? -xDirection : xDirection;
+      if (rightward) axisName(currentState.axisNames.x, { x: xEnd - 10 * xDirection, y: cy + (yDirection === 1 ? 24 : -16), 'text-anchor': xDirection === 1 ? 'end' : 'start', 'aria-label': `수평축 ${currentState.axisNames.x}` }, faceEnd === null ? plot.right - plot.left - 20 : Math.abs(xEnd - shared) - 20);
+      if (facing) axisName(currentState.faceAxisName, { x: faceEnd + 10 * xDirection, y: cy + (yDirection === 1 ? 24 : -16), 'text-anchor': xDirection === 1 ? 'start' : 'end', 'aria-label': `맞은편 수평축 ${currentState.faceAxisName}` }, Math.abs(shared - faceEnd) - 20);
+      if (yAxis) axisName(currentState.axisNames.y, { x: cx + 13 * nameSide, y: yEnd + (yDirection === 1 ? 5 : -5), 'text-anchor': nameSide === 1 ? 'start' : 'end', 'aria-label': `수직축 ${currentState.axisNames.y}` }, (nameSide === 1 ? plot.right - cx : cx - plot.left) - 13);
     }
     if (currentState.quadrantMode==='edgeworth') {
       const opposite=toScreen({x:bounds.xMax,y:bounds.yMax}),b=element('g',{class:'graph-axes','aria-label':'B 좌표축'});
@@ -421,8 +435,51 @@ export function mountGraph(container, store) {
     if (restore) store.selectObjects(previous.base);
   }
 
+  // Space+drag or the middle button moves the sheet, with any tool and without touching the document.
+  const canPan = () => Boolean(store.setView) && zoomable(currentState.quadrantMode);
+  function startPan(event) {
+    panning = { pointerId: event.pointerId, client: { x: event.clientX, y: event.clientY }, pan: currentState.pan };
+    event.preventDefault(); svg.setPointerCapture(event.pointerId);
+    svg.classList.add('is-panning'); updateSnapFeedback();
+  }
+  function updatePan(event) {
+    if (event.pointerId !== panning.pointerId) return;
+    const rect = svg.getBoundingClientRect();
+    store.setView({ pan: panBy(panning.pan, (event.clientX - panning.client.x) * viewport.width / rect.width,
+      (event.clientY - panning.client.y) * viewport.height / rect.height, viewport) });
+  }
+  function endPan() {
+    const { pointerId } = panning;
+    panning = null; svg.classList.remove('is-panning');
+    if (svg.hasPointerCapture(pointerId)) svg.releasePointerCapture(pointerId);
+    updateSnapFeedback();
+  }
+  function holdSpace(held) {
+    spaceHeld = held; svg.classList.toggle('can-pan', held); updateSnapFeedback();
+  }
+  // Space belongs to the canvas under the pointer, so it does not press a tool button clicked just before.
+  // Text fields and controls reached with Tab keep their own Space (:focus-visible cannot tell: the key itself sets it).
+  const spaceKey = event => {
+    if (event.type === 'keydown' && event.key === 'Tab') tabbed = true;
+    if (event.code !== 'Space') return;
+    if (!spaceHeld) {
+      const own = tabbed || event.target?.closest?.('input[type="text"],input[type="number"],textarea,[contenteditable="true"]');
+      if (event.type !== 'keydown' || event.repeat || own || !pointer || drag || marquee || !canPan()
+        || event.ctrlKey || event.metaKey || event.altKey || document.querySelector('dialog[open]')) return;
+    }
+    event.preventDefault(); event.stopPropagation();
+    if (spaceHeld !== (event.type === 'keydown')) holdSpace(!spaceHeld);
+  };
+  const dropSpace = () => { if (spaceHeld) holdSpace(false); };
+  document.addEventListener('keydown', spaceKey, true);
+  document.addEventListener('keyup', spaceKey, true);
+  window.addEventListener('blur', dropSpace);
+  // The middle button would start the browser's autoscroll.
+  svg.addEventListener('mousedown', event => { if (event.button === 1 && canPan()) event.preventDefault(); });
+
   svg.addEventListener('pointerdown', (event) => {
-    if (drag || marquee) return;
+    if (drag || marquee || panning) return;
+    if ((event.button === 1 || (event.button === 0 && spaceHeld)) && canPan()) { pointer = event; startPan(event); return; }
     // Canvas pointer handlers prevent the browser's normal focus change. Finish a
     // preceding inspector input before starting a separate drawing/drag history step.
     if (event.button===0 && document.activeElement?.matches('input,textarea,[contenteditable="true"]')) document.activeElement.blur();
@@ -491,6 +548,8 @@ export function mountGraph(container, store) {
   });
   const movePointer = (event) => {
     pointer = event;
+    if (event.type === 'pointermove') tabbed = false;
+    if (panning) {updatePan(event);return;}
     if (marquee) {updateMarquee(event);return;}
     const creation = activeCreation();
     if (!drag && creation?.tool.pointerMove(creation.session, event, creationContext)) return;
@@ -524,6 +583,7 @@ export function mountGraph(container, store) {
   };
   document.addEventListener('keydown',creationKey);
   const stopDrag = (event) => {
+    if (panning) { if (panning.pointerId === event.pointerId) endPan(); return; }
     const creation = activeCreation();
     if (event.type==='pointercancel'&&!drag) {
       pointer=null;snapTarget=null;segmentSnap=null;
@@ -551,20 +611,21 @@ export function mountGraph(container, store) {
     store.endHistory();
     render();
   };
-  svg.addEventListener('pointerenter', (event) => { pointer = event; updateSnapFeedback(); });
+  svg.addEventListener('pointerenter', (event) => { pointer = event; tabbed = false; updateSnapFeedback(); });
   svg.addEventListener('pointerleave', () => {
-    if (drag || marquee) return;
+    if (drag || marquee || panning) return;
     pointer = null; segmentSnap=null; snapTarget=null;
     const creation = activeCreation();
     creation?.tool.clearHover(creation.session, creationContext);
     updateSnapFeedback();
   });
-  // The mouse wheel zooms this graph's view about its origin; the page does not scroll under it.
+  // The mouse wheel zooms this graph's view about the pointer; the page does not scroll under it.
   svg.addEventListener('wheel', (event) => {
-    if (!zoomable(currentState.quadrantMode) || !event.deltaY || !store.setZoom) return;
+    if (!canPan() || !event.deltaY) return;
     event.preventDefault();
+    if (panning) return;
     const scale = event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 400 : 1;
-    store.setZoom(wheelZoom(currentState.zoom, event.deltaY * scale));
+    store.setView(zoomAt(currentState, worldPoint(event), wheelZoom(currentState.zoom, event.deltaY * scale), viewport.unit));
   }, { passive: false });
   svg.addEventListener('pointerup', stopDrag);
   svg.addEventListener('pointercancel', stopDrag);
@@ -619,5 +680,5 @@ export function mountGraph(container, store) {
     currentState = state;
     render();
   });
-  return () => { observer.disconnect(); unsubscribe(); document.removeEventListener('keydown',refreshModifiers); document.removeEventListener('keyup',refreshModifiers); document.removeEventListener('keydown',creationKey);cancelMarquee(false); svg.remove(); };
+  return () => { observer.disconnect(); unsubscribe(); document.removeEventListener('keydown',refreshModifiers); document.removeEventListener('keyup',refreshModifiers); document.removeEventListener('keydown',creationKey); document.removeEventListener('keydown',spaceKey,true); document.removeEventListener('keyup',spaceKey,true); window.removeEventListener('blur',dropSpace);cancelMarquee(false); svg.remove(); };
 }

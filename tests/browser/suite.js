@@ -230,6 +230,71 @@ async function singleGraphSmoke(width, height) {
   check(doc.querySelectorAll('.diagram-card').length === 1 && json.diagrams.length === 1 && !('layout' in json) && !('links' in json), `${size}: one graph card and no layout in the JSON`);
   el.remove();
 }
+/** Wheel zoom about the pointer, Space/middle-button panning and the way back to the default view. */
+async function viewSmoke(width, height) {
+  const el = await frame('/', width, height), doc = el.contentDocument, win = el.contentWindow, size = `view ${width}x${height}`;
+  win.addEventListener('error', e => errors.push(`${size}: ${e.message}`));
+  await wait(() => doc.querySelector('#quadrant-dialog[open]'), 'app startup');
+  doc.getElementById('apply-workspace').click();
+  const svg = doc.querySelector('.graph-svg'), reset = doc.querySelector('.view-reset'), undo = doc.getElementById('undo-action');
+  svg.setPointerCapture = () => {}; svg.hasPointerCapture = () => false; svg.releasePointerCapture = () => {};
+  const rect = () => svg.getBoundingClientRect(), base = () => createViewport(rect().width, rect().height, 'first');
+  const at = (type, p, flags = {}) => { const e = new win.PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 94, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: rect().left + p.x, clientY: rect().top + p.y, ...flags }); svg.dispatchEvent(e); return e; };
+  const wheel = (p, deltaY) => svg.dispatchEvent(new win.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY, clientX: rect().left + p.x, clientY: rect().top + p.y }));
+  const space = (type, target = doc.body) => { const e = new win.KeyboardEvent(type, { code: 'Space', key: ' ', bubbles: true, cancelable: true }); target.dispatchEvent(e); return e; };
+  const marker = () => { const c = doc.querySelector('.plotted-point'); return c && { x: Number(c.getAttribute('cx')), y: Number(c.getAttribute('cy')) }; };
+  const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const spot = toScreen({ x: 6, y: 5 }, base()), tap = p => { at('pointerdown', p, { altKey: true }); at('pointerup', p, { altKey: true }); };
+  doc.getElementById('mouse-tool').click(); tap(spot);
+  const json = JSON.stringify(exported(doc)), home = marker();
+  check(reset.hidden && apart(home, spot) < 0.01, `${size}: the default view shows no reset button`);
+  for (let i = 0; i < 5; i++) wheel(spot, -100);
+  check(apart(marker(), spot) < 0.01 && !reset.hidden && reset.textContent.trim() === '212%', `${size}: zooming keeps the point under the pointer and shows the zoom`);
+  check(!doc.querySelector('.graph-axes line') && !doc.querySelector('.axis-name'), `${size}: axes outside the view are not drawn at its edges`);
+  // Pan with Space, with a drawing tool armed and its button still focused.
+  const tool = doc.getElementById('line-tool'); tool.focus({ focusVisible: true }); tool.click(); at('pointermove', spot, { buttons: 0 });
+  check(space('keydown', tool).defaultPrevented && svg.classList.contains('can-pan') && !doc.querySelector('.snap-feedback'), `${size}: Space over the canvas arms panning and hides the drawing marker`);
+  const before = marker();
+  at('pointerdown', spot); at('pointermove', { x: spot.x - 70, y: spot.y + 40 });
+  check(svg.classList.contains('is-panning') && apart(marker(), { x: before.x - 70, y: before.y + 40 }) < 0.01, `${size}: the sheet follows the pointer`);
+  at('pointerup', { x: spot.x - 70, y: spot.y + 40 }); space('keyup', tool);
+  check(!svg.classList.contains('can-pan') && !svg.classList.contains('is-panning') && tool.getAttribute('aria-pressed') === 'true' && !doc.querySelector('.line-draft-start'), `${size}: panning neither draws nor switches the tool off`);
+  doc.getElementById('hand-tool').click();
+  const middle = marker(); at('pointerdown', spot, { button: 1, buttons: 4 }); at('pointermove', { x: spot.x + 30, y: spot.y + 25 }, { buttons: 4 }); at('pointerup', { x: spot.x + 30, y: spot.y + 25 }, { button: 1 });
+  check(apart(marker(), { x: middle.x + 30, y: middle.y + 25 }) < 0.01, `${size}: the middle button pans too`);
+  check(JSON.stringify(exported(doc)) === json && !undo.disabled, `${size}: views stay out of the JSON`);
+  const name = doc.getElementById('diagram-name'); at('pointermove', spot, { buttons: 0 }); name.focus();
+  check(!space('keydown', name).defaultPrevented, `${size}: text fields keep their Space`); name.blur();
+  tool.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+  check(!space('keydown', tool).defaultPrevented, `${size}: a control reached with Tab keeps its Space`); at('pointermove', spot, { buttons: 0 });
+  reset.click(); check(reset.hidden && apart(marker(), home) < 0.01, `${size}: one press returns to the default view`);
+  // A basic curve whose anchor is out of view follows the whole drag.
+  doc.getElementById('sketch-tool').click(); doc.querySelector('[data-add-curve]').click(); doc.getElementById('hand-tool').click();
+  const body = doc.querySelector('.graph-curve .line-hit'), away = body.getPointAtLength(body.getTotalLength() * 0.12);
+  for (let i = 0; i < 7; i++) wheel(away, -100);
+  const gap = p => { const path = doc.querySelector('.graph-curve .line-hit'), length = path.getTotalLength(); return Math.min(...Array.from({ length: 3001 }, (_, i) => apart(path.getPointAtLength(length * i / 3000), p))); };
+  check(!doc.querySelector('.move-handle') && gap(away) < 1, `${size}: the curve stays under the pointer, its anchor out of view`);
+  const press = new win.PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 94, pointerType: 'mouse', button: 0, buttons: 1, clientX: rect().left + away.x, clientY: rect().top + away.y });
+  doc.querySelector('.graph-curve .line-hit').dispatchEvent(press);
+  const dropped = { x: away.x + 160, y: away.y + 60 }; at('pointermove', dropped, { altKey: true }); at('pointerup', dropped, { altKey: true });
+  check(gap(dropped) < 1.5, `${size}: and follows the pointer for the whole drag`);
+  undo.click(); undo.click(); reset.click();
+  // Enclosed by the axes and one line; filled while neither axis is in view.
+  doc.getElementById('line-tool').click(); doc.querySelector('#line-options [data-line-kind="line"]').click();
+  tap(toScreen({ x: 0, y: 9 }, base())); tap(toScreen({ x: 9, y: 0 }, base()));
+  const inner = toScreen({ x: 3, y: 3 }, base()); for (let i = 0; i < 6; i++) wheel(inner, -100);
+  check(!doc.querySelector('.graph-axes line'), `${size}: the axes are out of view before filling`);
+  doc.getElementById('fill-tool').click(); tap(inner);
+  const [fill] = exported(doc).fills;
+  check(fill && Math.abs(Math.max(...fill.rings[0].map(p => p.x)) - 9) < 0.05, `${size}: an enclosed area is painted whole while zoomed into it`);
+  // New analytic curves start inside the visible part.
+  doc.getElementById('sketch-tool').click(); doc.querySelector('[data-add-indifference="cobb-douglas"]').click();
+  check(doc.querySelector('.graph-curve .line-hit') && doc.querySelector('.move-handle'), `${size}: a new curve appears in the zoomed view`);
+  for (let i = 0; i < 30; i++) wheel(inner, 100);
+  const axes = [...doc.querySelectorAll('.graph-axes line')].map(l => ['x1', 'y1', 'x2', 'y2'].map(k => Number(l.getAttribute(k))));
+  check(axes.length === 2 && axes[0][1] === base().cy && axes[1][0] === base().cx, `${size}: zoomed out, the first quadrant keeps its origin in the corner`);
+  reset.click(); el.remove();
+}
 try {
   const controls = document.createElement('section');
   controls.innerHTML = numberField({id:'check-number',label:'수량 <검사>',min:1,max:10,step:0.5,value:2})
@@ -288,7 +353,7 @@ try {
   check(tangentResult.ok,`contact tangent line fixture: ${tangentResult.error ?? 'completed'}`);
   for (const name of tangentResult.passed) passed.push(`contact tangent line: ${name}`);
   tangentLine.remove();
-  await appSmoke(1280, 800); await appSmoke(390, 844); await faceSmoke(1280, 800); await singleGraphSmoke(1280, 800); await stackedSmoke(1280, 800); await panelSmoke(1280, 800, 'stacked3'); await panelSmoke(1280, 800, 'grid');
+  await appSmoke(1280, 800); await appSmoke(390, 844); await faceSmoke(1280, 800); await singleGraphSmoke(1280, 800); await stackedSmoke(1280, 800); await panelSmoke(1280, 800, 'stacked3'); await panelSmoke(1280, 800, 'grid'); await viewSmoke(1280, 800);
   check(errors.length === 0, `no browser runtime errors: ${errors.join('; ')}`);
 } catch (error) { errors.push(error.stack ?? String(error)); }
 const report = { ok: errors.length === 0, count: passed.length, passed, errors };

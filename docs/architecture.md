@@ -1,5 +1,16 @@
 # 구현 구조
 
+## 마우스 기준 확대/축소·화면 이동 · 2026-12-04
+
+아래 2026-11-08 절의 '원점 고정' 배율을 대신합니다.
+
+- **보기 상태:** `{ zoom, pan }`. `pan`은 원점의 기본 화면 위치에 지금 보이는 **수학 좌표**입니다. 픽셀이 아니므로 창 크기·축 반전과 무관합니다. store의 `views`(그래프 id → `{zoom, pan, mode}`)는 `documentState` 밖에 있고 `setDiagramView(id, patch)`/`setView(patch)`가 바꿉니다. `pan`은 저장한 포맷(`mode`)에서만 쓰여 포맷을 바꾸거나 되돌리면 원점에서 시작합니다.
+- **`viewport.js`:** `createViewport`가 `pan`만큼 `cx`·`cy`·`bounds`를 옮깁니다. `clampPan(pan, mode)`은 음수가 없는 방향을 0 이상으로 제한하고 확대하지 않는 포맷은 항상 (0,0)입니다. `zoomAt(state, point, zoom, unit)`은 `point`를 고정한 다음 보기, `panBy`는 끌기 픽셀에 해당하는 pan, `isDefaultView`는 배율 버튼 표시 기준입니다. 1배 고정은 `wheelZoom`이 1에 다가가거나 지나갈 때만 합니다(`clampZoom`은 범위만 제한).
+- **`bounds.xMin`·`yMin`이 0보다 클 수 있습니다.** 보이는 범위에 원점이 있다고 가정하지 않습니다. 축은 `canvas.js`가 `axisSegments`와 같은 조건(0이 bounds 안)으로 그립니다.
+- **`canvas.js`:** `panning`·`spaceHeld`가 도구보다 먼저 포인터를 받습니다. Space는 문서의 캡처 단계에서 포인터가 그래프 위에 있을 때만 잡습니다. `:focus-visible`은 키를 누르는 순간 켜지므로 쓰지 않고, 마지막 포인터 이동 뒤에 Tab을 눌렀는지(`tabbed`)로 키보드 사용을 구분합니다.
+- **칠하기:** `fillBounds()`는 현재 보기와 처음 보기를 합친 범위로 구역을 만듭니다.
+- **끌기 제한:** `dragTranslation`은 기준점이 보이면 기준점을, 보이지 않으면 잡은 지점을 화면 안에 둡니다.
+
 ## 글자 크기·마우스 휠 확대/축소 · 2026-11-08
 
 - 글자: `tokens.css`의 `--text-*`·`--control*`·`--panel-width`만 바꿨습니다. 다른 CSS는 토큰을 쓰므로 그대로입니다.
