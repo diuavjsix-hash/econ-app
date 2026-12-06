@@ -252,7 +252,7 @@ canvas는 빈 공간의 4px 이상 포인터 이동을 영역 선택으로 처�
 | `src/main.js` | `appShell()` 장착, store 생성, 각 기능 mount |
 | `src/ui/tokens.css`, `components.css` | 디자인 토큰(원시 값의 유일한 출처)과 공통 컴포넌트 스타일; [디자인 시스템](design-system.md) |
 | `src/ui/shell.js`, `icons.js` | 정적 화면 배치(공통 생성기만 사용)와 유일한 아이콘·도형 기호 모음 |
-| `src/models/palette.js` | 문서에 저장되는 도형 기본색(`INK`·`STROKE_CYCLE`·`FILL_PALETTE`·`ROLE_COLORS`). 직선은 `lineColor`: 점선은 회색(`ROLE_COLORS.dashedLine`), 실선은 생성 번호(`line-N` → N−1)로 `STROKE_CYCLE`을 돌며, `LineObject`가 모양을 바꿀 때 같은 규칙으로 색을 다시 정함 |
+| `src/models/palette.js` | 문서에 저장되는 도형 기본색(`INK`·`STROKE_CYCLE`·`FILL_PALETTE`·`ROLE_COLORS`). 새 직선·곡선·자유 곡선은 저장소의 공통 획 순번(`nextStroke`, 문서에 저장하지 않음)으로 `STROKE_CYCLE`의 다음 색을 받고, 다음 색은 `nextStrokeColor`로 그리기 미리보기에 보임. 점선은 회색(`ROLE_COLORS.dashedLine`). `LineObject`가 실선으로 되돌릴 때는 생성 번호(`line-N` → N−1)로 `lineColor`를 다시 정하므로 처음 받은 색과 다를 수 있음 |
 | `src/models/graph-object.js`, `objects.js`, `object-types.js`, `contracts.js` | 공통 행동 상속·도형 어댑터·컬렉션/능력 목록·필수 구현 등록 검사 |
 | `src/models/curve-families.js` | 곡선 종류 상속·고유 이동/편집/접점·기하 능력과 등록 계약 |
 | `src/ui/controls.js` | 버튼·아이콘 버튼·도구·분할 선택·스위치·체크·선택/텍스트/숫자/슬라이더 마크업 생성과 공통 검증·접근성 값/진행 표시 |

@@ -6,6 +6,7 @@ import { toolModeOf } from '../src/tool-modes.js';
 import { lineFromPoints, lineKindOf, extentForKind, lineEndPoints, slopeThrough, visibleLineEnds } from '../src/graph/line-extent.js';
 import { buildSnapTargets } from '../src/graph/snap.js';
 import { CREATION_TOOLS, LineCreation, TwoPointCreation } from '../src/graph/creation-tools.js';
+import { STROKE_CYCLE as CYCLE } from '../src/models/palette.js';
 
 const close = (a, b, eps = 1e-9) => assert.ok(a && b && Math.hypot(a.x - b.x, a.y - b.y) < eps, `${JSON.stringify(a)} != ${JSON.stringify(b)}`);
 const bounds = { xMin: 0, xMax: 10, yMin: 0, yMax: 10 };
@@ -267,4 +268,21 @@ test('dashed lines are one gray; solid lines take turns through the stroke color
   assert.equal(color(first), STROKE_CYCLE[0]);
   store.updateSelected({ style: 'solid', name: '같은 모양' });
   assert.equal(color(first), STROKE_CYCLE[0]);
+});
+
+test('lines and curves share one color cycle: every new stroke takes the next color', () => {
+  const store = createStore();
+  const colorOf = id => [...store.getState().lines, ...store.getState().curves, ...store.getState().sketches].find(object => object.id === id).color;
+  assert.equal(store.getState().nextStrokeColor, CYCLE[0], 'the draft can show the next color');
+  const line = store.addLine({ x: 0, y: 0 }, { x: 1, y: 1 });
+  const sketch = store.addSketch({ x: 1, y: 6 }, { x: 7, y: 6 }, { x: 4, y: 3 });
+  const second = store.addSketch({ x: 1, y: 5 }, { x: 7, y: 5 }, { x: 4, y: 2 });
+  const after = store.addLine({ x: 0, y: 2 }, { x: 1, y: 3 });
+  const indifference = store.addIndifference('cobb-douglas');
+  const simple = store.addCurve();
+  assert.deepEqual([line, sketch, second, after, indifference, simple].map(colorOf), CYCLE.slice(0, 6));
+  assert.equal(store.getState().nextStrokeColor, CYCLE[0], 'the cycle starts over after six strokes');
+  store.selectObject(sketch); const [copy] = [store.duplicateSelected()];
+  assert.equal(colorOf(copy), CYCLE[1], 'a copy keeps its source color');
+  assert.equal(store.getState().nextStrokeColor, CYCLE[0], 'a copy does not use up a color');
 });

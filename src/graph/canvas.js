@@ -25,7 +25,7 @@ const element = (...args) => SVG_RENDERER.element(...args);
 const DOUBLE_PRESS_MS = 450, DOUBLE_PRESS_PX = 6;
 // A press becomes a drag only after the pointer travels this far, so a click that selects a
 // shape never nudges it (a sub-pixel jitter used to slide an attached contact along its line).
-export const DRAG_START_PX = 3;
+export const DRAG_START_PX = 4;
 
 export function mountGraph(container, store) {
   const canvasId = nextCanvasId++;
@@ -536,7 +536,8 @@ export function mountGraph(container, store) {
       if (through) store.focusSketchPoint(object.id,`through:${through[1]}`);
       else if (action==='sketch-middle') store.focusSketchPoint(object.id,'anchor');
     }
-    drag = { pointerId: event.pointerId, action: target.dataset.action, start: worldPoint(event), client: { x: event.clientX, y: event.clientY }, moving: false, object: { ...structuredClone(object), ...placed, ...controller.dragSnapshot(object,interactionContext()) } };
+    // The start patch (a line's re-anchoring) waits for the drag: a press that only selects edits nothing.
+    drag = { pointerId: event.pointerId, action: target.dataset.action, start: worldPoint(event), client: { x: event.clientX, y: event.clientY }, moving: false, startPatch, object: { ...structuredClone(object), ...placed, ...controller.dragSnapshot(object,interactionContext()) } };
     segmentSnap = null;
     snapTarget = null; tangentSnap = null;
     store.beginHistory();
@@ -544,7 +545,6 @@ export function mountGraph(container, store) {
     svg.setPointerCapture(event.pointerId);
     svg.classList.add('is-dragging');
     store.selectObject(object.id);
-    store.updateSelected(startPatch);
   });
   const movePointer = (event) => {
     pointer = event;
@@ -561,6 +561,7 @@ export function mountGraph(container, store) {
     if (!drag.moving) {
       if (Math.hypot(event.clientX - drag.client.x, event.clientY - drag.client.y) < DRAG_START_PX) return;
       drag.moving = true;
+      store.updateSelected(drag.startPatch);
     }
     const point = worldPoint(event);
     applyInteraction(interactionFor(drag.object).drag(drag.object,drag.action,drag.start,point,event,interactionContext()));

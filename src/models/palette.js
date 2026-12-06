@@ -15,7 +15,7 @@ export const INK = Object.freeze({
   muted: '#9a9a92',
 });
 
-/** Lines and other repeated strokes cycle through this order. */
+/** New lines and curves share this cycle: each new stroke, of any kind, takes the next color. */
 export const STROKE_CYCLE = Object.freeze([INK.blue, INK.red, INK.green, INK.ochre, INK.plum, INK.teal]);
 /** Sums use a separate cycle so a sum rarely shares its sources' color. */
 export const SUM_CYCLE = Object.freeze([INK.ochre, INK.plum, INK.teal, INK.red]);
@@ -34,12 +34,14 @@ export const STROKE_PALETTE = Object.freeze([
 /** Defaults by object role; new object kinds add a role here instead of a literal. */
 export const ROLE_COLORS = Object.freeze({
   point: INK.graphite,
-  // Dashed lines are guides: always one gray. Solid lines take turns through STROKE_CYCLE.
+  // Dashed lines are guides: always one gray. Solid lines and all curves take turns through STROKE_CYCLE.
   dashedLine: INK.pencil,
   ruler: INK.pencil,
   group: INK.muted,
+  // Fallback for a free curve without a stored color; new ones take the next STROKE_CYCLE color.
   sketch: INK.teal,
-  // Textbook convention: a falling (demand-like) curve in blue, a rising (supply-like) one in red.
+  // Family colors: a new curve takes the next STROKE_CYCLE color instead. Switching a simple
+  // curve's direction still applies its textbook color: falling blue, rising red.
   descending: INK.blue,
   ascending: INK.red,
   ppc: INK.green,
@@ -51,6 +53,9 @@ export const ROLE_COLORS = Object.freeze({
 });
 
 export const strokeColor = index => STROKE_CYCLE[((index % STROKE_CYCLE.length) + STROKE_CYCLE.length) % STROKE_CYCLE.length];
-/** A straight line's default color: dashed is gray, solid follows its creation number (line-N → N-1). */
+/**
+ * A straight line's style color: dashed is gray; solid is the stroke cycle at `index`. A new line
+ * passes the shared stroke counter; switching back to solid passes its number (line-N → N-1).
+ */
 export const lineColor = (index, style) => style === 'dashed' ? ROLE_COLORS.dashedLine : strokeColor(index);
 export const sumColor = index => SUM_CYCLE[((index % SUM_CYCLE.length) + SUM_CYCLE.length) % SUM_CYCLE.length];

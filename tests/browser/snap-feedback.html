@@ -63,6 +63,18 @@ document.querySelector('#run').onclick=async()=>{const passed=[];const check=(ok
  check(same(style(),commonStyle)&&svg.querySelector(`[data-snap-source="${curve}"]`),'moving a line onto a curve uses shared target highlight and marker');
  check(store.getState().lines[0].anchor.y===2&&!store.getState().lines[0].binding,'moving tangency preserves independent line geometry');
  send('pointerup',{x:4,y:2.2});store.undo();check(same(serializeDocument(store.getState()),movingBefore),'moving tangency remains one undo step');
+ // A line anchored off the sheet is edited about its visible midpoint. Pressing it and letting go is only a
+ // selection: the anchor is not moved there, and no undo step is added (undo goes back past the setup's own edit).
+ setup('hand');store.selectObject(line);store.updateSelected({anchor:{x:-5,y:15}});store.selectObject(null);const pressedBefore=serializeDocument(store.getState());
+ send('pointerdown',{x:3,y:7},{},svg.querySelector(`[data-id="${line}"][data-action="move"]`));sendRaw('pointermove',{x:3.02,y:6.98});
+ check(same(serializeDocument(store.getState()),pressedBefore),'pressing a line does not re-anchor it before a drag begins');sendRaw('pointerup',{x:3.02,y:6.98});
+ check(same(serializeDocument(store.getState()),pressedBefore)&&store.getState().selectedId===line,'a press released below the drag threshold only selects the line');
+ store.undo();check(store.getState().lines[0].anchor.x===6,'a press released below the drag threshold leaves no undo step');
+ // Past the threshold the same press still turns about the visible midpoint and keeps the line's place.
+ setup('hand');store.selectObject(line);store.updateSelected({anchor:{x:-5,y:15}});store.selectObject(null);
+ send('pointerdown',{x:3,y:7},{},svg.querySelector(`[data-id="${line}"][data-action="move"]`));move({x:3,y:8},{altKey:true});send('pointerup',{x:3,y:8},{altKey:true});
+ const moved=store.getState().lines[0];check(moved.slope===-1&&Math.abs(moved.anchor.y-(-moved.anchor.x+11))<1e-9&&moved.anchor.x>-5,'a drag past the threshold moves the line from its visible midpoint');
+ store.undo();check(same(serializeDocument(store.getState()),pressedBefore),'that drag is one undo step');
  setup('hand');store.selectObject(line);store.updateSelected({slope:0,anchor:{x:4,y:2}});const movingCurve=store.addSketch({x:1,y:6.2},{x:7,y:6.2},{x:4,y:2.2});const before2=serializeDocument(store.getState()).diagrams[0].sketches;
  send('pointerdown',{x:4,y:2.2},{},svg.querySelector(`[data-id="${movingCurve}"][data-action="move"]`));sendRaw('pointermove',{x:4,y:2.21});
   check(same(serializeDocument(store.getState()).diagrams[0].sketches,before2),'a press that moves less than the drag threshold changes nothing');move({x:4,y:2.15});

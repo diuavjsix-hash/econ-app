@@ -19,7 +19,7 @@ import { followBoxOrigin, defaultOppositeOrigin } from './graph/axes.js';
 import { validFill, fillKey } from './graph/fill.js';
 import { nextFillColor, nextFillLabel } from './graph/fill-style.js';
 
-import { INK, ROLE_COLORS, lineColor, sumColor } from './models/palette.js';
+import { INK, ROLE_COLORS, lineColor, strokeColor, sumColor } from './models/palette.js';
 
 
 /** Axis names of every panel graph but the upper-left one, which uses axisNames. */
@@ -37,6 +37,8 @@ export function createStore() {
   let nextId = 1, nextCurveId = 1, nextPointId = 1, nextGroupId = 1, nextRulerId = 1;
   let nextSumId = 1;
   let nextSketchId = 1;
+  // Lines and curves take turns through one color cycle: each new stroke gets the next color.
+  let nextStroke = 0;
   let nextFillId = 1;
   let nextLinkId = 1;
   /** Magnet alignments of a placed or moved shape: { role: candidate }. */
@@ -102,6 +104,7 @@ export function createStore() {
       fillColor: state.fillAutoColor ? nextFillColor(state.fills) : state.fillColor, fillNextLabel: nextFillLabel(state.fills),
       activeDiagramId, flipX: active.flipX, flipY: active.flipY,
       canUndo: past.length > 0 || Boolean(pendingChange()), canRedo: future.length > 0 && !pendingChange(), historyRevision,
+      nextStrokeColor: strokeColor(nextStroke),
     };
   };
   const emit = () => {
@@ -262,19 +265,19 @@ export function createStore() {
         if (!validPoint(from) || !validPoint(to)) return null;
         const geometry = lineFromPoints(from, to, LINE_KINDS.includes(kind) ? kind : 'line');
         if (!geometry) return null;
-        const index = nextId - 1, label = { line: '직선', ray: '반직선', segment: '선분' }[lineKindOf(geometry)];
+        const index = nextStroke++, label = { line: '직선', ray: '반직선', segment: '선분' }[lineKindOf(geometry)];
         const line = { id: `line-${nextId}`, type: 'line', name: `${label} ${String(nextId++).padStart(2, '0')}`,
           anchor: geometry.anchor, slope: geometry.slope, color: lineColor(index, style) };
         if (geometry.extent) line.extent = geometry.extent;
         if (style === 'dashed') line.style = 'dashed';
         return add('lines', line, snaps);
       }
-      const index = nextId - 1;
+      const index = nextId - 1, colorIndex = nextStroke++;
       const box = state.quadrantMode === 'edgeworth' ? state.boxSize : null;
       return add('lines', {
         id: `line-${nextId}`, type: 'line', name: `직선 ${String(nextId++).padStart(2, '0')}`,
         slope: [1, -1, 0.5, -0.5, 0, 2][(box ? state.lines.length : index) % 6] * (box ? box.height / box.width : 1),
-        anchor: box ? { x: box.width / 2, y: box.height / 2 } : { x: (state.quadrantMode === 'first' || panelSheet(state.quadrantMode)) ? 3 : 0, y: (state.quadrantMode === 'all' ? 0 : 3) + (index % 5) * 0.6 }, color: lineColor(index, 'solid'),
+        anchor: box ? { x: box.width / 2, y: box.height / 2 } : { x: (state.quadrantMode === 'first' || panelSheet(state.quadrantMode)) ? 3 : 0, y: (state.quadrantMode === 'all' ? 0 : 3) + (index % 5) * 0.6 }, color: lineColor(colorIndex, 'solid'),
       });
     },
     addCurve(placement = {}) {
@@ -283,7 +286,7 @@ export function createStore() {
       const preset = CURVE_PRESETS[variant];
       return add('curves', {
         id: `curve-${index}`, type: 'curve', name: `곡선 ${String(index).padStart(2, '0')}`,
-        variant, slope: preset.slope, color: preset.color,
+        variant, slope: preset.slope, color: strokeColor(nextStroke++),
         span: Number.isFinite(placement.span) && placement.span > 0 ? placement.span : 3, bend: 0.25,
         anchor: Number.isFinite(placement.anchor?.x) && Number.isFinite(placement.anchor?.y)
           ? { ...placement.anchor } : { x: (state.quadrantMode === 'first' || panelSheet(state.quadrantMode)) ? 4 : 0, y: state.quadrantMode === 'all' ? 0 : 4 },
@@ -293,7 +296,7 @@ export function createStore() {
       if (!Object.hasOwn(INDIFFERENCE_FAMILIES,family)) return null;
       const index=nextCurveId++,preset=INDIFFERENCE_FAMILIES[family];
       const anchor=validPoint(placement.anchor)?{x:Math.max(0.1,placement.anchor.x),y:Math.max(0.1,placement.anchor.y)}:{x:3,y:3};
-      const curve={id:`curve-${index}`,type:'curve',family,name:`${preset.label} ${String(index).padStart(2,'0')}`,color:preset.color,anchor,shape:1,linearAxis:'y'};
+      const curve={id:`curve-${index}`,type:'curve',family,name:`${preset.label} ${String(index).padStart(2,'0')}`,color:strokeColor(nextStroke++),anchor,shape:1,linearAxis:'y'};
       // A mirrored curve is drawn from the opposite origin; its own coordinates set the default shape.
       const opposite=Boolean(placement.opposite)&&supportsOpposite(curve)&&orientCurve(curve,true,validPoint(placement.oppositeOrigin)?placement.oppositeOrigin:defaultOppositeOrigin(state,anchor));
       const ownX=opposite?curve.oppositeOrigin.x-anchor.x:anchor.x;
@@ -315,7 +318,7 @@ export function createStore() {
       if (!drafted) return null;
       const extraSnaps=Object.fromEntries(inner.map((knot,index)=>[`through:${drafted.ids[index]}`,knot.snap]).filter(([role,snap],index)=>snap&&index!==before.length));
       const index=nextSketchId++;
-      return add('sketches',{...drafted.curve,id:`sketch-${index}`,type:'sketch',name:`자유 곡선 ${String(index).padStart(2,'0')}`,color:ROLE_COLORS.sketch,
+      return add('sketches',{...drafted.curve,id:`sketch-${index}`,type:'sketch',name:`자유 곡선 ${String(index).padStart(2,'0')}`,color:strokeColor(nextStroke++),
         binding:target ? {kind:'tangent',sourceId:target.id,parameter:projection.parameter,direction:directionOf(target.slope)}:null },
         snaps||before.length||after.length ? { ...snaps, ...extraSnaps } : null);
     },
@@ -375,7 +378,7 @@ export function createStore() {
       const point=state.points.find(point=>point.id===state.selectedId);
       if (!point) return null;
       const index=nextId++;
-      return add('lines',{id:`line-${index}`,type:'line',name:`통과 직선 ${index}`,color:lineColor(index-1,'solid'),anchor:{...point.anchor},slope:normalizeSlope(slope),binding:follow ? {kind:'through-point',sourceId:point.id}:null});
+      return add('lines',{id:`line-${index}`,type:'line',name:`통과 직선 ${index}`,color:lineColor(nextStroke++,'solid'),anchor:{...point.anchor},slope:normalizeSlope(slope),binding:follow ? {kind:'through-point',sourceId:point.id}:null});
     },
     addSum(sourceIds, { direction = 'vertical', nonnegative = true } = {}) {
       if (!Array.isArray(sourceIds) || new Set(sourceIds).size !== sourceIds.length) return null;

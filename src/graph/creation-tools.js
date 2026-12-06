@@ -248,6 +248,8 @@ export class SketchCreation extends CreationTool {
   }
   draw(session, layer, ctx) {
     const { viewport, state } = ctx, { clicks, hover } = session;
+    // The draft shows the color the curve will take (the next one in the shared stroke cycle).
+    const color = state.nextStrokeColor ?? ROLE_COLORS.sketch;
     const status = document.querySelector('#sketch-step');
     if (status && state.sketchSelected) status.textContent = clicks.length ? '좌클릭: 지나는 점 · 더블클릭 또는 Enter: 끝점' : '시작점을 찍으세요.';
     // The preview runs through every click to the pointer; on a click (pointer on the last point)
@@ -255,17 +257,17 @@ export class SketchCreation extends CreationTool {
     const at = hover ? hover.target?.point ?? hover.point : null;
     const toPointer = at && clicks.length && distance(clicks.at(-1).point, at) > 1e-6 ? { point: at } : null;
     const preview = (toPointer && this.draft(clicks, toPointer, state.sketchMode)?.result) || this.draft(clicks, null, state.sketchMode)?.result;
-    if (preview) layer.append(drawSketch(preview.curve, viewport, state, { preview: true }));
+    if (preview) layer.append(drawSketch({ ...preview.curve, color }, viewport, state, { preview: true }));
     else if (clicks.length) {
       const ends = toPointer ? [clicks.at(-1).point, toPointer.point] : clicks.length === 2 ? [clicks[0].point, clicks[1].point] : null;
       if (ends) {
         const [a, b] = ends.map(point => toScreen(point, viewport));
-        layer.append(element('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: 'sketch-guide', stroke: ROLE_COLORS.sketch }));
+        layer.append(element('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: 'sketch-guide', stroke: color }));
       }
     }
     clicks.forEach((click, index) => {
       const p = toScreen(click.point, viewport);
-      layer.append(element('circle', { cx: p.x, cy: p.y, r: index ? 4 : 5, fill: ROLE_COLORS.sketch, ...(index ? { class: 'sketch-pass' } : {}) }));
+      layer.append(element('circle', { cx: p.x, cy: p.y, r: index ? 4 : 5, fill: color, ...(index ? { class: 'sketch-pass' } : {}) }));
       if (!index) layer.append(element('text', { x: p.x + 9, y: p.y - 9, class: 'sketch-step-label' }, '시작'));
     });
     if (!state.sketchSelected) return;

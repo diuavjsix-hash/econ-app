@@ -52,7 +52,7 @@
 | `src/ui/controls.js` | 위 컴포넌트의 마크업 생성기: `button`, `iconButton`, `toolButton`, `segmented`, `switchField`, `checkField`, `selectField`, `textField`, `numberField`, `rangeField`, `hint`, `swatches`(색 칩 줄; 직접 고르기·섞임 표시 선택) |
 | `src/ui/icons.js` | 유일한 아이콘 모음(24px 격자·1.75 선)과 도형 트리용 16px 기호 `objectGlyph` |
 | `src/ui/shell.js` | 정적 화면 배치. 컨트롤 마크업은 직접 쓰지 않고 위 생성기로만 조합합니다. |
-| `src/models/palette.js` | 문서에 저장되는 도형 기본색: `INK`, `STROKE_CYCLE`, `SUM_CYCLE`, `FILL_PALETTE`, `ROLE_COLORS`, 직선 기본색 `lineColor(번호, 모양)`(점선은 `ROLE_COLORS.dashedLine` 회색, 실선은 `STROKE_CYCLE`) |
+| `src/models/palette.js` | 문서에 저장되는 도형 기본색: `INK`, `STROKE_CYCLE`, `SUM_CYCLE`, `FILL_PALETTE`, `ROLE_COLORS`, 직선 기본색 `lineColor(번호, 모양)`(점선은 `ROLE_COLORS.dashedLine` 회색, 실선은 `STROKE_CYCLE`). 새 실선·곡선은 종류와 관계없이 하나의 `STROKE_CYCLE` 순서를 이어받습니다(2026-12-06) |
 
 `index.html`은 `tokens → components → snap-feedback → styles` 순서로 불러옵니다. 순서가 바뀌면 덮어쓰기 관계가 달라지므로 검사가 실패합니다.
 
@@ -70,7 +70,7 @@
 
 - `tokens.css` 밖의 CSS에 색 리터럴(`#hex`, `rgb()`, `white` 등)이 없습니다.
 - CSS가 읽는 모든 `var(--…)`가 토큰·스타일시트에 정의되어 있거나, 도구가 실행 중에 지정하는 변수 목록에 있습니다.
-- `palette.js` 밖의 JS에 16진 색이 없습니다. 곡선 종류·프리셋의 기본색은 `ROLE_COLORS`에서 옵니다.
+- `palette.js` 밖의 JS에 16진 색이 없습니다. 곡선 종류·프리셋의 역할색은 `ROLE_COLORS`에서 옵니다. 새로 만드는 곡선은 역할색 대신 `STROKE_CYCLE`의 다음 색을 받고, 단순 곡선의 우하향/우상향 전환만 역할색(파랑/빨강)을 씁니다.
 - 토큰의 `--ink-blue`·`--ink-red`가 팔레트 값과 같습니다.
 - 스타일시트 불러오는 순서를 검사합니다.
 - `appShell()`의 모든 버튼이 공통 컴포넌트 클래스와 `type="button"`을 가지고 ID가 중복되지 않습니다. 이전 임시 클래스(`export-button`, `tool-button` 등)는 다시 쓰지 않습니다.
